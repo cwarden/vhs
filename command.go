@@ -623,10 +623,22 @@ func ExecuteSetFramerate(c parser.Command, v *VHS) error {
 }
 
 // ExecuteSetPlaybackSpeed applies the playback speed option on the vhs.
+// When called during recording, it creates a new speed segment starting at the current frame.
 func ExecuteSetPlaybackSpeed(c parser.Command, v *VHS) error {
 	playbackSpeed, err := strconv.ParseFloat(c.Args, bitSize)
 	if err != nil {
 		return fmt.Errorf("failed to parse playback speed: %w", err)
+	}
+
+	// If we're recording, add a new speed segment
+	currentFrame := v.CurrentFrame()
+	if currentFrame > 0 {
+		// If this is the first speed change during recording, we need to create
+		// a segment for the initial portion (from frame 1 to current frame)
+		if len(v.Options.Video.SpeedSegments) == 0 {
+			v.AddSpeedSegment(1, v.Options.Video.PlaybackSpeed)
+		}
+		v.AddSpeedSegment(currentFrame, playbackSpeed)
 	}
 
 	v.Options.Video.PlaybackSpeed = playbackSpeed

@@ -47,6 +47,14 @@ type VideoOutputs struct {
 	Frames string
 }
 
+// SpeedSegment represents a segment of the video with a specific playback speed.
+// StartFrame is inclusive, EndFrame is exclusive.
+type SpeedSegment struct {
+	StartFrame    int
+	EndFrame      int
+	PlaybackSpeed float64
+}
+
 // VideoOptions is the set of options for converting frames to a GIF.
 type VideoOptions struct {
 	Framerate     int
@@ -56,6 +64,7 @@ type VideoOptions struct {
 	Output        VideoOutputs
 	StartingFrame int
 	Style         *StyleOptions
+	SpeedSegments []SpeedSegment
 }
 
 const (

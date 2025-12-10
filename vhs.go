@@ -32,6 +32,7 @@ type VHS struct {
 	recording    bool
 	tty          *exec.Cmd
 	totalFrames  int
+	currentFrame int
 	close        func() error
 }
 
@@ -221,6 +222,9 @@ func (vhs *VHS) Cleanup() error {
 
 // Render starts rendering the individual frames into a video.
 func (vhs *VHS) Render() error {
+	// Finalize speed segments - close out the last segment with the total frame count
+	vhs.finalizeSpeedSegments()
+
 	// Apply Loop Offset by modifying frame sequence
 	if err := vhs.ApplyLoopOffset(); err != nil {
 		return err
@@ -244,6 +248,21 @@ func (vhs *VHS) Render() error {
 	}
 
 	return nil
+}
+
+// finalizeSpeedSegments closes out the last speed segment with the total frame count.
+// If no segments were created but we have a non-default speed, create a single segment.
+func (vhs *VHS) finalizeSpeedSegments() {
+	// If we have segments, close out the last one
+	if len(vhs.Options.Video.SpeedSegments) > 0 {
+		lastIdx := len(vhs.Options.Video.SpeedSegments) - 1
+		vhs.Options.Video.SpeedSegments[lastIdx].EndFrame = vhs.totalFrames + 1
+		return
+	}
+
+	// If no segments were created during recording, check if we need one for the initial speed
+	// This handles the case where PlaybackSpeed is set at the start but not changed mid-recording
+	// In this case, we don't need segments - the original single-speed path will handle it
 }
 
 // ApplyLoopOffset by modifying frame sequence.
@@ -359,6 +378,12 @@ func (vhs *VHS) Record(ctx context.Context) <-chan error {
 				}
 
 				counter++
+
+				// Update current frame for speed tracking
+				vhs.mutex.Lock()
+				vhs.currentFrame = counter
+				vhs.mutex.Unlock()
+
 				if err := os.WriteFile(
 					filepath.Join(vhs.Options.Video.Input, fmt.Sprintf(cursorFrameFormat, counter)),
 					cursor,
@@ -409,4 +434,32 @@ func (vhs *VHS) ScreenshotNextFrame(path string) {
 	defer vhs.mutex.Unlock()
 
 	vhs.Options.Screenshot.enableFrameCapture(path)
+}
+
+// CurrentFrame returns the current frame number being recorded.
+func (vhs *VHS) CurrentFrame() int {
+	vhs.mutex.Lock()
+	defer vhs.mutex.Unlock()
+
+	return vhs.currentFrame
+}
+
+// AddSpeedSegment adds a new speed segment starting at the given frame.
+// It also closes out the previous segment if one exists.
+func (vhs *VHS) AddSpeedSegment(startFrame int, speed float64) {
+	vhs.mutex.Lock()
+	defer vhs.mutex.Unlock()
+
+	// Close out the previous segment by setting its EndFrame
+	if len(vhs.Options.Video.SpeedSegments) > 0 {
+		lastIdx := len(vhs.Options.Video.SpeedSegments) - 1
+		vhs.Options.Video.SpeedSegments[lastIdx].EndFrame = startFrame
+	}
+
+	// Add the new segment (EndFrame will be set when the next segment starts or recording ends)
+	vhs.Options.Video.SpeedSegments = append(vhs.Options.Video.SpeedSegments, SpeedSegment{
+		StartFrame:    startFrame,
+		EndFrame:      0, // Will be set later
+		PlaybackSpeed: speed,
+	})
 }

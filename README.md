@@ -271,8 +271,8 @@ The `Set` command allows you to change global aspects of the terminal, such as
 the font settings, window dimensions, and GIF output location.
 
 Setting must be administered at the top of the tape file. Any setting (except
-`TypingSpeed`) applied after a non-setting or non-output command will be
-ignored.
+`TypingSpeed` and `PlaybackSpeed`) applied after a non-setting or non-output
+command will be ignored.
 
 #### Set Shell
 

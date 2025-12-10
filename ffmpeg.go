@@ -21,6 +21,12 @@ func NewVideoFilterBuilder(videoOpts *VideoOptions) *FilterComplexBuilder {
 	filterCode := strings.Builder{}
 	termWidth, termHeight := calcTermDimensions(*videoOpts.Style)
 
+	// Check if we have multiple speed segments
+	if len(videoOpts.SpeedSegments) > 1 {
+		return newMultiSpeedFilterBuilder(videoOpts, termWidth, termHeight)
+	}
+
+	// Single speed (original behavior)
 	filterCode.WriteString(
 		fmt.Sprintf(`
 		[0][1]overlay[merged];
@@ -45,6 +51,89 @@ func NewVideoFilterBuilder(videoOpts *VideoOptions) *FilterComplexBuilder {
 			videoOpts.Style.Padding,
 			videoOpts.Style.BackgroundColor,
 		),
+	)
+
+	return &FilterComplexBuilder{
+		filterComplex: &filterCode,
+		termHeight:    termHeight,
+		termWidth:     termWidth,
+		style:         videoOpts.Style,
+		prevStageName: "padded",
+	}
+}
+
+// newMultiSpeedFilterBuilder creates a filter builder for videos with multiple speed segments.
+// It uses FFmpeg's trim filter to split the video into segments, applies different speeds,
+// and concatenates them back together.
+func newMultiSpeedFilterBuilder(videoOpts *VideoOptions, termWidth, termHeight int) *FilterComplexBuilder {
+	filterCode := strings.Builder{}
+	framerate := videoOpts.Framerate
+	numSegments := len(videoOpts.SpeedSegments)
+
+	// Start with overlay and scale (common to all)
+	filterCode.WriteString(
+		fmt.Sprintf(`
+		[0][1]overlay[merged];
+		[merged]scale=%d:%d:force_original_aspect_ratio=1[scaled];
+		[scaled]fps=%d`,
+			termWidth-double(videoOpts.Style.Padding),
+			termHeight-double(videoOpts.Style.Padding),
+			framerate,
+		),
+	)
+
+	// Split the stream into N copies, one for each segment
+	_, _ = fmt.Fprintf(&filterCode, ",split=%d", numSegments)
+	for i := 0; i < numSegments; i++ {
+		_, _ = fmt.Fprintf(&filterCode, "[split%d]", i)
+	}
+
+	// For each segment, trim and apply speed
+	var segmentNames []string
+	for i, seg := range videoOpts.SpeedSegments {
+		segName := fmt.Sprintf("seg%d", i)
+		segmentNames = append(segmentNames, "["+segName+"]")
+
+		// Calculate time based on frame numbers and framerate
+		startTime := float64(seg.StartFrame-1) / float64(framerate)
+		endTime := float64(seg.EndFrame-1) / float64(framerate)
+
+		filterCode.WriteString(";")
+		_, _ = fmt.Fprintf(
+			&filterCode,
+			`
+		[split%d]trim=start=%f:end=%f,setpts=PTS-STARTPTS,setpts=PTS/%f[%s]`,
+			i,
+			startTime,
+			endTime,
+			seg.PlaybackSpeed,
+			segName,
+		)
+	}
+
+	// Concatenate all segments
+	filterCode.WriteString(";")
+	for _, name := range segmentNames {
+		filterCode.WriteString(name)
+	}
+	_, _ = fmt.Fprintf(&filterCode, "concat=n=%d:v=1:a=0[speed]", len(segmentNames))
+
+	// Apply padding and borders
+	filterCode.WriteString(";")
+	_, _ = fmt.Fprintf(
+		&filterCode,
+		`
+		[speed]pad=%d:%d:(ow-iw)/2:(oh-ih)/2:%s[padded];
+		[padded]fillborders=left=%d:right=%d:top=%d:bottom=%d:mode=fixed:color=%s[padded]`,
+		termWidth,
+		termHeight,
+		videoOpts.Style.BackgroundColor,
+
+		videoOpts.Style.Padding,
+		videoOpts.Style.Padding,
+		videoOpts.Style.Padding,
+		videoOpts.Style.Padding,
+		videoOpts.Style.BackgroundColor,
 	)
 
 	return &FilterComplexBuilder{
